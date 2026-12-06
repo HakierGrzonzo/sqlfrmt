@@ -1,4 +1,4 @@
-"""Command line interface: `sqlfrmt [FILE ...] [-i] [--check]`."""
+"""Command line interface: `sqlfrmt [FILE ...] [-w] [--check]`."""
 
 import argparse
 import sys
@@ -11,14 +11,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="sqlfrmt", description="Format PostgreSQL queries.")
     ap.add_argument("files", nargs="*", type=Path, help="files to format (default: stdin)")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("-i", "--in-place", action="store_true", help="rewrite files in place")
+    mode.add_argument("-w", "--write", "-i", "--in-place", dest="in_place", action="store_true",
+                      help="rewrite files in place")
     mode.add_argument("--check", action="store_true",
                       help="exit 1 if any file is not formatted, write nothing")
     args = ap.parse_args(argv)
 
     if not args.files:
         if args.in_place:
-            ap.error("--in-place needs at least one file")
+            ap.error("-w/--write needs at least one file")
         src = sys.stdin.read()
         try:
             out = format_sql(src)

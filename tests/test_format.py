@@ -60,3 +60,14 @@ def test_cli_check(tmp_path, capsys):
     assert main(["-i", str(f)]) == 0
     assert main(["--check", str(f)]) == 0
     assert f.read_text() == "SELECT\n  a\nFROM\n  t\n"
+
+
+def test_cli_write(tmp_path):
+    f = tmp_path / "q.sql"
+    f.write_text("select a from t")
+    assert main(["-w", str(f)]) == 0
+    assert f.read_text() == "SELECT\n  a\nFROM\n  t\n"
+    with pytest.raises(SystemExit):
+        main(["-w"])
+    with pytest.raises(SystemExit):
+        main(["-w", "--check", str(f)])
