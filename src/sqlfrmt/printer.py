@@ -1,25 +1,50 @@
-"""Turn a tree-sitter-sql syntax tree into formatted SQL text.
+"""Turn a tree-sitter-postgres syntax tree into formatted SQL text.
 
 Layout: every clause keyword sits on its own line and its contents follow on lines
 indented by two more spaces. Expressions stay on one line, except subqueries and window
 specifications, which open a parenthesised block.
+
+The grammar is a port of PostgreSQL's gram.y, so the tree has many single-child wrapper
+nodes (`a_expr` -> `c_expr` -> `columnref` ...) and left-recursive lists
+(`target_list` -> `target_list` `,` `target_el`); the helpers below see through both.
 """
 
 from dataclasses import dataclass, field
 
 from tree_sitter import Node
 
-from .parser import DISTINCT_ON_SENTINEL
-
 INDENT = 2
 
-# Clauses whose layout is "KEYWORDS" then one item per line.
-LIST_CLAUSES = {"group_by", "order_by", "partition_by", "limit", "offset", "returning"}
-CONDITION_CLAUSES = {"where", "having"}
-CLAUSES = LIST_CLAUSES | CONDITION_CLAUSES | {
-    "select", "from", "join", "lateral_join", "cross_join", "statement", "set_operation",
+# Nodes that only group the clauses of a SELECT; their children are laid out as clauses.
+SELECT_WRAPPERS = {
+    "toplevel_stmt", "stmt", "SelectStmt", "PreparableStmt", "select_no_parens",
+    "select_clause", "opt_sort_clause", "select_limit", "opt_select_limit",
+    "opt_for_locking_clause",
 }
-NO_SPACE_BEFORE = {".", ",", ")", "::", ";", "]"}
+CONDITION_CLAUSES = {"where_clause", "having_clause", "where_or_current_clause"}
+# Clauses laid out as "KEYWORDS" then one item per line.
+LIST_CLAUSES = {
+    "sort_clause", "group_clause", "limit_clause", "offset_clause", "returning_clause",
+    "opt_partition_clause", "window_clause",
+}
+CLAUSES = SELECT_WRAPPERS | CONDITION_CLAUSES | LIST_CLAUSES | {
+    "simple_select", "from_clause", "values_clause", "for_locking_clause",
+    "with_clause", "opt_with_clause",
+}
+# Nodes inside INSERT/UPDATE/... whose children belong to the statement's own sections.
+SECTION_TRANSPARENT = {"insert_rest", "set_clause_list"}
+# Keywords used as names (`note.owner`, `AS version`) keep their case, except in type names.
+NAME_KEYWORD_WRAPPERS = {
+    "unreserved_keyword", "col_name_keyword", "type_func_name_keyword",
+    "reserved_keyword", "bare_label_keyword",
+}
+TYPE_NODES = {"Typename", "SimpleTypename", "GenericType", "ConstTypename", "func_type"}
+# A "(" directly inside these attaches to the preceding name: f(x), NUMERIC(10, 2).
+GLUE_PAREN_PARENTS = {
+    "func_application", "func_expr_common_subexpr", "opt_type_modifiers", "opt_float",
+    "CharacterWithLength", "BitWithLength", "ConstInterval", "opt_interval",
+}
+NO_SPACE_BEFORE = {".", ",", ")", "::", ";", "]", "["}
 NO_SPACE_AFTER = {".", "(", "::", "["}
 
 
@@ -28,10 +53,53 @@ class _Tok:
     text: str
     glue_paren: bool = False  # for "(": attach to the previous token, as in f(x)
     line_comment: bool = False
+    tight: bool = False  # no space after (unary minus)
 
 
 def _is_keyword(node: Node) -> bool:
-    return node.type.startswith("keyword_")
+    return node.type.startswith("kw_")
+
+
+def _upper_keyword(node: Node) -> bool:
+    """Should this keyword leaf be uppercased (i.e. is it used as a keyword, not a name)?"""
+    if not _is_keyword(node):
+        return False
+    parent = node.parent
+    if parent is None or parent.type not in NAME_KEYWORD_WRAPPERS:
+        return True
+    for _ in range(4):  # a keyword-named type such as TEXT is still uppercased
+        parent = parent.parent
+        if parent is None:
+            break
+        if parent.type in TYPE_NODES:
+            return True
+    return False
+
+
+def _keywordish(node: Node) -> bool:
+    """A keyword, or a node made only of keywords (e.g. `LEFT OUTER`, `ON CONFLICT DO NOTHING`)."""
+    if node.child_count == 0:
+        return _upper_keyword(node)
+    return all(_keywordish(c) for c in node.children)
+
+
+def _unwrap(node: Node) -> Node:
+    while node.child_count == 1:
+        node = node.children[0]
+    return node
+
+
+def _flat(node: Node) -> list[Node]:
+    """Children of a left-recursive list node, with nested same-type lists expanded."""
+    if node.type.startswith("opt_") and node.child_count == 1:
+        node = node.children[0]
+    out: list[Node] = []
+    for child in node.children:
+        if child.type == node.type:
+            out.extend(_flat(child))
+        else:
+            out.append(child)
+    return out
 
 
 def _text(node: Node) -> str:
@@ -78,20 +146,20 @@ class Writer:
 
     def leaf(self, node: Node) -> None:
         text = _text(node)
-        if _is_keyword(node):
+        if _upper_keyword(node):
             text = text.upper()
-        glue = False
-        if text == "(" and node.parent is not None:
-            prev = node.prev_sibling
-            glue = node.parent.type == "invocation" or (
-                prev is not None and prev.type == f"keyword_{node.parent.type}"
-            )
-        self.tok(_Tok(text, glue_paren=glue,
+        parent = node.parent
+        glue = text == "(" and parent is not None and parent.type in GLUE_PAREN_PARENTS
+        tight = (
+            text in ("-", "+") and parent is not None and parent.child_count == 2
+            and parent.children[0] == node
+        )
+        self.tok(_Tok(text, glue_paren=glue, tight=tight,
                       line_comment=node.type == "comment" and text.startswith("--")))
 
     @staticmethod
     def _space(prev: _Tok, cur: _Tok) -> bool:
-        if cur.text in NO_SPACE_BEFORE or prev.text in NO_SPACE_AFTER:
+        if prev.tight or cur.text in NO_SPACE_BEFORE or prev.text in NO_SPACE_AFTER:
             return False
         return not (cur.text == "(" and cur.glue_paren)
 
@@ -106,7 +174,7 @@ class Printer:
     def __init__(self) -> None:
         self.w = Writer()
 
-    # ---- entry points ----------------------------------------------------------
+    # ---- entry point -----------------------------------------------------------
 
     def program(self, root: Node) -> str:
         after_statement = False
@@ -114,7 +182,7 @@ class Printer:
             prev = child.prev_sibling
             if child.type == ";":
                 self.w.leaf(child)
-            elif child.type in ("comment", "marginalia"):
+            elif child.type == "comment":
                 if prev is not None and prev.end_point.row == child.start_point.row:
                     self.w.leaf(child)  # trailing comment stays on its line
                     continue
@@ -126,31 +194,69 @@ class Printer:
             else:
                 if after_statement:
                     self.w.blank()
-                self.statement(child.children if child.type == "statement" else [child], 0)
+                self.clause(child, 0)
                 after_statement = True
         return self.w.render()
 
-    def statement(self, children: list[Node], i: int) -> None:
-        kids = list(children)
-        if kids and kids[0].type == "keyword_with":
-            self.w.line(i)
-            k = 0
-            while k < len(kids) and _is_keyword(kids[k]):  # WITH [RECURSIVE]
-                self.w.leaf(kids[k])
-                k += 1
-            while k < len(kids) and kids[k].type in ("cte", ",", "comment"):
-                if kids[k].type == "cte":
-                    self.cte(kids[k], i + INDENT)
-                elif kids[k].type == "comment":
-                    self.w.line(i + INDENT)
-                    self.w.leaf(kids[k])
-                else:
-                    self.w.leaf(kids[k])
-                k += 1
-            kids = kids[k:]
-            i += INDENT
-        for child in kids:
+    # ---- clauses ---------------------------------------------------------------
+
+    def clause(self, node: Node, i: int) -> None:
+        match node.type:
+            case t if t in SELECT_WRAPPERS:
+                self.wrapper(node, i)
+            case "simple_select":
+                self.simple_select(node, i)
+            case "with_clause" | "opt_with_clause":
+                self.with_(node, i)
+            case "from_clause":
+                self.from_(node, i)
+            case "values_clause":
+                self.values(node, i)
+            case "for_locking_clause":
+                self.w.line(i)
+                self.expr(node)
+            case "select_with_parens":
+                self.w.line(i)
+                self.block(node)
+            case t if t in CONDITION_CLAUSES:
+                self.condition_clause(node, i)
+            case t if t in LIST_CLAUSES:
+                self.list_clause(node, i)
+            case ",":
+                self.w.leaf(node)
+            case "comment":
+                self.w.line(i)
+                self.w.leaf(node)
+            case _ if node.child_count and (
+                _keywordish(node.children[0]) or node.type.endswith("Stmt")
+            ):
+                self.sections(node, i)
+            case _:
+                self.w.line(i)
+                self.expr(node)
+
+    def wrapper(self, node: Node, i: int) -> None:
+        """Children laid out as clauses; everything after a WITH list is indented."""
+        for child in node.children:
             self.clause(child, i)
+            if child.type in ("with_clause", "opt_with_clause"):
+                i += INDENT
+
+    def with_(self, node: Node, i: int) -> None:
+        """`WITH [RECURSIVE]` then one CTE per line at +2."""
+        node = _unwrap(node) if node.type == "opt_with_clause" else node
+        self.w.line(i)
+        for child in node.children:
+            if child.type == "cte_list":
+                for item in _flat(child):
+                    if item.type == "common_table_expr":
+                        self.cte(item, i + INDENT)
+                    else:
+                        self.clause(item, i + INDENT)
+            elif child.type == "common_table_expr":
+                self.cte(child, i + INDENT)
+            else:
+                self.w.leaf(child) if child.child_count == 0 else self.expr(child)
 
     def cte(self, node: Node, i: int) -> None:
         """`name AS [NOT] [MATERIALIZED] (` / body at +2 / `)`."""
@@ -159,116 +265,40 @@ class Printer:
             if child.type == ")":
                 self.w.line(i)
                 self.w.leaf(child)
-            elif child.type == "statement":
-                self.statement(child.children, i + INDENT)
-            elif child.type in LIST_CLAUSES or child.type in ("select", "from"):
+            elif child.type in SELECT_WRAPPERS or child.type.endswith("Stmt"):
                 self.clause(child, i + INDENT)
             else:
                 self.expr(child)
 
-    # ---- clauses ---------------------------------------------------------------
-
-    def clause(self, node: Node, i: int) -> None:
-        match node.type:
-            case "select":
-                self.select(node, i)
-            case "from":
-                self.from_(node, i)
-            case "join" | "lateral_join" | "cross_join":
-                self.join(node, i)
-            case "statement":
-                self.statement(node.children, i)
-            case "set_operation":
-                self.set_operation(node, i)
-            case t if t in CONDITION_CLAUSES:
-                self.condition_clause(node, i)
-            case t if t in LIST_CLAUSES:
-                self.list_clause(node, i)
-            case ",":
-                self.w.leaf(node)
-            case _ if node.child_count and _is_keyword(node.children[0]):
-                self.sections(node, i)
-            case _:
-                self.w.line(i)
-                self.expr(node)
-
-    def set_operation(self, node: Node, i: int) -> None:
-        """Operands as clauses at `i`, `UNION [ALL]` on its own line between them."""
-        prev_keyword = False
+    def simple_select(self, node: Node, i: int) -> None:
         for child in node.children:
-            if _is_keyword(child):
-                if not prev_keyword:
-                    self.w.line(i)
-                self.w.leaf(child)
-                prev_keyword = True
-            else:
-                self.clause(child, i)
-                prev_keyword = False
+            match child.type:
+                case "kw_select" | "kw_union" | "kw_intersect" | "kw_except":
+                    self.w.line(i)  # set operators sit on their own line between operands
+                    self.w.leaf(child)
+                case "distinct_clause":
+                    self.distinct(child, i)
+                case "target_list" | "opt_target_list":
+                    self.items(_flat(child), i + INDENT)
+                case "set_quantifier" | "opt_all_clause":
+                    self.expr(child)
+                case _:
+                    self.clause(child, i)
 
-    def sections(self, node: Node, i: int) -> None:
-        """Generic keyword-led statement (INSERT, UPDATE, DELETE, DDL, ...).
-
-        Runs of keywords start a line at `i`; other parts go on lines at `i + 2`, with
-        adjacent parts (e.g. `t (a, b)`) sharing a line and commas starting a new one.
-        """
-        prev = None
+    def distinct(self, node: Node, i: int) -> None:
+        """`DISTINCT` stays on the SELECT line; `DISTINCT ON (` opens a block."""
+        if not any(c.type == "kw_on" for c in node.children):
+            self.expr(node)
+            return
+        self.w.line(i + INDENT)
         for child in node.children:
-            if child.type in CLAUSES:
-                self.clause(child, i)
-            elif _is_keyword(child):
-                if prev is None or not _is_keyword(prev):
-                    self.w.line(i)
-                self.w.leaf(child)
-            elif child.type == ",":
+            if child.type == "expr_list":
+                self.items(_flat(child), i + 2 * INDENT)
+            elif child.type == ")":
+                self.w.line(i + INDENT)
                 self.w.leaf(child)
             else:
-                if prev is None or _is_keyword(prev) or prev.type == "," or prev.type in CLAUSES:
-                    self.w.line(i + INDENT)
                 self.expr(child)
-            prev = child
-
-    def select(self, node: Node, i: int) -> None:
-        self.w.line(i)
-        exprs = None
-        distinct = None
-        for child in node.children:
-            if child.type == "select_expression":
-                exprs = child
-            elif child.type == "keyword_distinct":
-                distinct = child
-            else:
-                self.w.leaf(child) if child.child_count == 0 else self.expr(child)
-        items = list(exprs.children) if exprs is not None else []
-        on = self._distinct_on(items[0]) if items else None
-        if distinct is not None and on is None:
-            self.w.leaf(distinct)
-        if on is not None:
-            self.w.line(i + INDENT)
-            self.w.leaf(distinct)
-            self.w.word("ON")
-            self.w.word("(")
-            for arg in on.children:
-                if arg.type == "parameter" or arg.type == "term":
-                    self.w.line(i + 2 * INDENT)
-                    self.expr(arg)
-                elif arg.type == ",":
-                    self.w.leaf(arg)
-            self.w.line(i + INDENT)
-            self.w.word(")")
-            items = items[1:]
-            if items and items[0].type == ",":
-                items = items[1:]
-        self.items(items, i + INDENT)
-
-    @staticmethod
-    def _distinct_on(term: Node) -> Node | None:
-        value = term.child_by_field_name("value") if term.type == "term" else None
-        if value is None or value.type != "invocation":
-            return None
-        name = value.children[0]
-        if _text(name) == DISTINCT_ON_SENTINEL:
-            return value
-        return None
 
     def items(self, items: list[Node], i: int) -> None:
         """One item per line at indent `i`; commas stay attached to the previous item."""
@@ -279,40 +309,96 @@ class Printer:
                 self.w.line(i)
                 self.expr(item)
 
-    def from_(self, node: Node, i: int) -> None:
+    def sections(self, node: Node, i: int) -> None:
+        """Generic keyword-led statement (INSERT, UPDATE, DELETE, DDL, ...).
+
+        Runs of keywords start a line at `i`; other parts go on lines at `i + 2`, with
+        adjacent parts (e.g. `t (a, b)`) sharing a line and commas starting a new one.
+        """
+        kids: list[Node] = []
         for child in node.children:
-            if child.type == "keyword_from":
-                self.w.line(i)
-                self.w.leaf(child)
-            elif child.type in CLAUSES:
+            kids.extend(_flat(child) if child.type in SECTION_TRANSPARENT else [child])
+        prev = None
+        for child in kids:
+            if child.type in CLAUSES:
                 self.clause(child, i)
+                if child.type in ("with_clause", "opt_with_clause"):
+                    i += INDENT
+            elif _keywordish(child):
+                if prev is None or not _keywordish(prev) or child.type == "kw_from":
+                    self.w.line(i)
+                self.expr(child)
             elif child.type == ",":
                 self.w.leaf(child)
-            else:
+            elif child.type == "comment":
                 self.w.line(i + INDENT)
+                self.w.leaf(child)
+            elif child.child_count and _keywordish(child.children[0]):
+                self.sections(child, i)  # USING ..., ON CONFLICT (a) DO UPDATE SET ...
+            else:
+                if (prev is None or _keywordish(prev) or prev.type == ","
+                        or prev.type in CLAUSES):
+                    self.w.line(i + INDENT)
                 self.expr(child)
+            prev = child
+
+    def from_(self, node: Node, i: int) -> None:
+        for child in node.children:
+            if child.type == "from_list":
+                for item in _flat(child):
+                    if item.type == ",":
+                        self.w.leaf(item)
+                    elif item.type == "comment":
+                        self.w.line(i + INDENT)
+                        self.w.leaf(item)
+                    else:
+                        self.table_ref(item, i)
+            elif _is_keyword(child):
+                self.w.line(i)
+                self.w.leaf(child)
+            else:
+                self.clause(child, i)
+
+    def table_ref(self, node: Node, i: int) -> None:
+        inner = _unwrap(node)
+        if inner.type == "joined_table" and inner.children[0].type == "table_ref":
+            self.join(inner, i)
+        else:
+            self.w.line(i + INDENT)
+            self.expr(node)
 
     def join(self, node: Node, i: int) -> None:
+        """Left side as a FROM item, then `[LEFT ...] JOIN` / right side / `ON` condition."""
+        kids = node.children
+        self.table_ref(kids[0], i)
         self.w.line(i)
-        seen_relation = False
-        for child in node.children:
-            if not seen_relation:
-                if child.type == "relation" or not _is_keyword(child):
-                    seen_relation = True
-                    self.w.line(i + INDENT)
-                    self.expr(child)
-                else:
-                    self.w.leaf(child)  # [LEFT|INNER|...] [OUTER] JOIN
-            elif child.type == "keyword_on":
+        for child in kids[1:]:
+            if child.type == "table_ref":
                 self.w.line(i + INDENT)
-                self.w.leaf(child)
-            elif node.field_name_for_child(node.children.index(child)) == "predicate":
-                self.condition(child, i + 2 * INDENT)
-            elif _is_keyword(child):
-                self.w.line(i + INDENT)
-                self.w.leaf(child)
-            else:
                 self.expr(child)
+            elif child.type == "join_qual":
+                self.w.line(i + INDENT)
+                for part in child.children:
+                    if part.type == "kw_on":
+                        self.w.leaf(part)
+                    elif child.children[0].type == "kw_on":
+                        self.condition(part, i + 2 * INDENT)
+                    else:
+                        self.expr(part)  # USING (a, b)
+            else:
+                self.expr(child)  # [NATURAL] [LEFT [OUTER]] JOIN
+
+    def values(self, node: Node, i: int) -> None:
+        """`VALUES` then one row per line."""
+        self.w.line(i)
+        prev = None
+        for child in _flat(node):
+            if child.type == "(" and prev is not None and (
+                prev.type == "," or _is_keyword(prev)
+            ):
+                self.w.line(i + INDENT)
+            self.expr(child)
+            prev = child
 
     def condition_clause(self, node: Node, i: int) -> None:
         self.w.line(i)
@@ -332,8 +418,7 @@ class Printer:
             self.w.line(i)
             self.expr(node)
             return
-        operands = self._flatten(node, op)
-        for k, operand in enumerate(operands):
+        for k, operand in enumerate(self._flatten(node, op)):
             if k:
                 self.w.line(i)
                 self.w.word(op)
@@ -342,32 +427,34 @@ class Printer:
 
     @staticmethod
     def _bool_op(node: Node) -> str | None:
-        if node.type != "binary_expression":
-            return None
-        op = node.child_by_field_name("operator")
-        if op is not None and op.type in ("keyword_and", "keyword_or"):
-            return _text(op).upper()
+        node = _unwrap(node)
+        if node.child_count == 3 and node.children[1].type in ("kw_and", "kw_or"):
+            return node.children[1].type.removeprefix("kw_").upper()
         return None
 
     def _flatten(self, node: Node, op: str) -> list[Node]:
         if self._bool_op(node) != op:
             return [node]
-        left = node.child_by_field_name("left")
-        right = node.child_by_field_name("right")
-        return self._flatten(left, op) + self._flatten(right, op)
+        node = _unwrap(node)
+        return self._flatten(node.children[0], op) + self._flatten(node.children[2], op)
 
     def list_clause(self, node: Node, i: int) -> None:
         self.w.line(i)
         started = False
         for child in node.children:
-            if not started and _is_keyword(child):
-                self.w.leaf(child)
+            if not started and _keywordish(child):
+                self.expr(child)
                 continue
             started = True
-            if child.type in LIST_CLAUSES:
+            if child.type in CLAUSES:
                 self.clause(child, i)
-            elif child.type == "," or _is_keyword(child):
-                self.w.leaf(child)  # commas and trailing keywords continue the line
+            elif child.type == "," or _keywordish(child):
+                self.expr(child)  # commas and trailing keywords continue the line
+            elif child.type == "comment":
+                self.w.line(i + INDENT)
+                self.w.leaf(child)
+            elif child.type.endswith("_list"):
+                self.items(_flat(child), i + INDENT)
             else:
                 self.w.line(i + INDENT)
                 self.expr(child)
@@ -378,8 +465,9 @@ class Printer:
         """Print an expression inline, expanding subqueries and window specs into blocks."""
         if node.child_count == 0:
             self.w.leaf(node)
-        elif node.type == "subquery" or (
-            node.type == "window_specification" and node.children[0].type == "("
+        elif node.type == "select_with_parens" or (
+            node.type == "window_specification"
+            and any(c.type not in ("(", ")") for c in node.children)
         ):
             self.block(node)
         else:

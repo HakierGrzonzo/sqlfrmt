@@ -170,28 +170,28 @@ docs = ["sphinx (>=8.2,<9.0)", "sphinx-book-theme"]
 tests = ["tree-sitter-html (==0.23.2)", "tree-sitter-javascript (==0.25.0)", "tree-sitter-json (==0.24.8)", "tree-sitter-python (==0.25.0)", "tree-sitter-rust (==0.24.2)"]
 
 [[package]]
-name = "tree-sitter-sql"
-version = "0.3.13"
-description = "Tree-sitter Grammar for SQL"
+name = "tree-sitter-postgres"
+version = "19.0.0"
+description = "Postgres grammar for tree-sitter"
 optional = false
-python-versions = ">=3.10"
+python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:37f526282e06abefc395dd4e3d4dee3c3ae9a5a71abdf8c0b6a0c3949b4f58e8"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:37261808e55a88457c02fe4844ed87d20cd9ba18c997244538a3c5cd3e508408"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4ea67aed3f04534421aac7e3a414649088fe0a1ff65283e81cbb5cf22ddb01c0"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:86569da8c728a73859b41477eff2dbdc2a2c31da77a1eda9328b27d3c2dbd7ce"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:262e174ff5810e206deeb1c64ef46028c6f1700ee4e5224ae749461da0c1b743"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:162920facbfefb619d2d374dd14c7ad86147fe875742e8557404fb26271c1933"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-win_amd64.whl", hash = "sha256:3adea682a2567435965fbc37ce0daf1d05a0ef71f3d3fdd466470041c9245fad"},
-    {file = "tree_sitter_sql-0.3.13-cp310-abi3-win_arm64.whl", hash = "sha256:8d401fe5ccb108670e0165313ce63e6b54bcd916e42a3c53b6b6f2b67772ec6b"},
-    {file = "tree_sitter_sql-0.3.13.tar.gz", hash = "sha256:51d7839f7d29f6bc3814d128dc54dc890908450bce99f48ba2d20dbe33dbe061"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:749cab1c0e81e889b5fa4e6636de04622744b226af33a7d57053b26b8351dd93"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:4aef9e5bf44a55702a182357b8894b39db0438a3e6641eb20e253d75c8413eab"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:d6e85da09f9d31dcb749c9937cf6975e00918e48e2f0bc0882fb3eec1831f575"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b4d63ce4cf822d6751e11be39601067eb398352b1313270c63a0c09c2ab399b4"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:4fc1a133d785395e7b2cb40c5e18d9586061dea202906eb6f9cc60074b5a5d41"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:c0f2bc64dc519423d08af12355bd605885b18d45c37e1a64cc2128eff43112a1"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-win_amd64.whl", hash = "sha256:e67eebab58c87108e6f3e7c7c4c3660c1b5c4cb6811a5b27d2d3929cade16760"},
+    {file = "tree_sitter_postgres-19.0.0-cp39-abi3-win_arm64.whl", hash = "sha256:6171cadf25543617a7812bfb77a2c1c19507794c775aa804e00c435bacab0efe"},
+    {file = "tree_sitter_postgres-19.0.0.tar.gz", hash = "sha256:ea295ba0e26cbdb2f08afc420cb6cbfc4cf35b07e5c1d92baac78f1d15f56495"},
 ]
 
 [package.extras]
-core = ["tree-sitter (>=0.25,<1.0)"]
+core = ["tree-sitter (>=0.25)"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14"
-content-hash = "10edba07d3e5aaa0241f93580e09efeaed4fd7b650f27b374d6b458545ac781c"
+content-hash = "ecd62d1beb3a04b08d61798542285361f32ca8d8c20ba79618d2e91fce2d76c3"
