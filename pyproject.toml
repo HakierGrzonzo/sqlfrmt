@@ -8,13 +8,24 @@ authors = [
 license = "GPL"
 requires-python = ">=3.14"
 dependencies = [
+    "tree-sitter (>=0.27.0,<0.28.0)",
+    "tree-sitter-sql (>=0.3.13,<0.4.0)"
 ]
+
+[project.scripts]
+sqlfrmt = "sqlfrmt.cli:main"
+
+[tool.poetry]
+packages = [{include = "sqlfrmt", from = "src"}]
 
 [dependency-groups]
 dev = [
-    "ruff (>=0.17.6,<0.18.0)"
+    "ruff (>=0.17.6,<0.18.0)",
+    "pytest (>=9.2.0,<10.0.0)"
 ]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
