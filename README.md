@@ -27,10 +27,10 @@ sqlfrmt raises an error instead of producing output.
 
 ## Installation
 
-Requires Python 3.14+ and [Poetry](https://python-poetry.org/).
+Requires Python 3.14+.
 
 ```sh
-poetry install
+pipx install sqlfrmt   # or: pip install sqlfrmt
 ```
 
 ## Usage
@@ -54,6 +54,7 @@ format_sql("select a from t")  # 'SELECT\n  a\nFROM\n  t\n'
 ## Development
 
 ```sh
+poetry install
 poetry run pytest           # tests, including a short fuzz run
 poetry run ruff check
 ```

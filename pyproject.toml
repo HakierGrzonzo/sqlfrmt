@@ -1,16 +1,32 @@
 [project]
 name = "sqlfrmt"
 version = "0.1.0"
-description = ""
+description = "A PostgreSQL query formatter built on tree-sitter"
+readme = "README.md"
 authors = [
     {name = "Grzegorz Koperwas",email = "admin@grzegorzkoperwas.site"}
 ]
 license = "GPL-3.0-only"
 requires-python = ">=3.14"
+keywords = ["sql", "postgresql", "formatter", "tree-sitter"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: SQL",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "tree-sitter (>=0.27.0,<0.28.0)",
     "tree-sitter-postgres (>=19.0.0,<20.0.0)",
 ]
+
+[project.urls]
+Homepage = "https://github.com/HakierGrzonzo/sqlfrmt"
+Repository = "https://github.com/HakierGrzonzo/sqlfrmt"
+Issues = "https://github.com/HakierGrzonzo/sqlfrmt/issues"
 
 [project.scripts]
 sqlfrmt = "sqlfrmt.cli:main"
