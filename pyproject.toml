@@ -21,7 +21,8 @@ packages = [{include = "sqlfrmt", from = "src"}]
 [dependency-groups]
 dev = [
     "ruff (>=0.17.6,<0.18.0)",
-    "pytest (>=9.2.0,<10.0.0)"
+    "pytest (>=9.2.0,<10.0.0)",
+    "hypothesis (>=6.170.29,<7.0.0)"
 ]
 
 [tool.pytest.ini_options]
